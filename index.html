@@ -47,6 +47,8 @@
   .ps{flex:0 0 auto;background:#ffffff12;border:1px solid #ffffff17;color:#e6e6e6;font-size:12px;
     padding:9px 15px;border-radius:30px;white-space:nowrap;}
   .ps.on{background:var(--acc);color:#111;border-color:var(--acc);font-weight:600;}
+  .psg{flex:0 0 auto;align-self:center;font-size:9px;letter-spacing:1.4px;color:#6a6a6a;
+    padding:0 4px 0 10px;border-left:1px solid #2a2a2a;margin-left:4px;}
   #row{display:flex;align-items:center;justify-content:space-between;padding:4px 26px 8px;}
   #shutter{width:72px;height:72px;border-radius:50%;background:#fff;border:4px solid #ffffff3d;box-shadow:0 0 0 2px #0006;}
   body.photo #shutter{background:var(--acc);}
@@ -342,6 +344,29 @@ const PRESETS = [
     hdr:0.25,roll:0.38,temp:-0.08,sat:-0.05,vib:0.22,fade:0.04,vignette:0.40,grain:0.075,
     sharp:0.50,clarity:0.14,denoise:0.60,
     shR:-0.030,shG:-0.006,shB:0.034}},
+ {g:"CINE"},
+ {n:"Teal Night", v:{exposure:-0.65,contrast:0.30,highlights:-0.35,shadows:-0.30,blacks:-0.22,
+    temp:-0.10,tint:0.02,sat:-0.18,vib:0.20,fade:0.02,vignette:0.38,grain:0.05,
+    sharp:0.55,clarity:0.18,denoise:0.50,hdr:0.20,roll:0.40,gamut:0.15,
+    shR:-0.030,shG:0.008,shB:0.028, hlR:-0.022,hlG:0.004,hlB:0.020}},
+ {n:"Golden Hour", v:{exposure:-0.10,contrast:0.26,highlights:-0.22,shadows:-0.10,whites:0.04,blacks:-0.16,
+    temp:0.12,vib:0.22,sat:-0.02,vignette:0.22,grain:0.03,
+    sharp:0.58,clarity:0.22,denoise:0.25,hdr:0.25,roll:0.45,gamut:0.22,
+    shR:-0.004,shG:0.000,shB:0.006, hlR:0.040,hlG:0.002,hlB:-0.048}},
+ {n:"Film Neutral", v:{exposure:-0.05,contrast:0.06,highlights:-0.18,shadows:0.10,blacks:-0.04,
+    temp:0.03,sat:-0.40,vib:0.10,fade:0.14,vignette:0.16,grain:0.06,
+    sharp:0.50,clarity:0.12,denoise:0.35,roll:0.50,
+    shR:0.012,shG:-0.006,shB:-0.004}},
+ {g:"RETRO"},
+ {n:"Ámbar Noche", v:{exposure:-0.30,contrast:0.24,highlights:-0.25,shadows:-0.12,blacks:-0.10,
+    temp:0.22,tint:0.04,sat:-0.05,vib:0.25,fade:0.05,vignette:0.32,grain:0.07,
+    sharp:0.55,clarity:0.20,denoise:0.40,roll:0.40,
+    shR:0.026,shG:0.000,shB:-0.028, hlR:0.060,hlG:0.016,hlB:-0.085}},
+ {n:"Retro 90s", v:{contrast:0.08,highlights:-0.20,shadows:0.08,temp:0.10,tint:-0.04,
+    sat:-0.12,vib:0.08,fade:0.20,vignette:0.26,grain:0.11,
+    sharp:0.42,clarity:0.08,denoise:0.30,roll:0.45,
+    shR:-0.010,shG:0.018,shB:-0.004, hlR:0.030,hlG:0.014,hlB:-0.020}},
+ {g:"B&N"},
  {n:"B&N Dark", v:{exposure:-0.35,contrast:0.32,highlights:-0.35,shadows:-0.25,blacks:-0.18,
     sat:-1,fade:0.06,vignette:0.34,grain:0.08,sharp:0.75,clarity:0.28,denoise:0.30}}
 ];
@@ -680,6 +705,8 @@ async function save(){
 function buildPresets(){
   const box=$("#presets"); box.innerHTML="";
   PRESETS.forEach((p,i)=>{
+    if(p.g){ const sep=document.createElement("span"); sep.className="psg"; sep.textContent=p.g;
+      box.appendChild(sep); return; }
     const b=document.createElement("button");
     b.className="ps"+(i===1?" on":""); b.textContent=p.n;
     b.onclick=()=>{

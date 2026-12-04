@@ -110,6 +110,7 @@
 
 <div id="top">
   <button class="chipbtn live-only" id="bFlip" title="Cambiar cámara">⇄</button>
+  <button class="chipbtn live-only" id="bLente" title="Distancia focal">24</button>
   <button class="chipbtn live-only" id="bTimer" title="Temporizador">⏱</button>
   <button class="chipbtn live-only" id="bLock" title="Bloquear enfoque">🔓</button>
   <button class="chipbtn photo-only" id="bShare" title="Compartir">↗</button>
@@ -187,7 +188,7 @@ uniform sampler2D u_tex;
 uniform vec2 u_texel;
 uniform float u_exposure,u_contrast,u_highlights,u_shadows,u_whites,u_blacks;
 uniform float u_temp,u_tint,u_sat,u_vib,u_fade,u_vignette,u_grain,u_seed;
-uniform float u_sharp,u_clarity,u_denoise,u_hdr,u_roll,u_gamut;
+uniform float u_sharp,u_clarity,u_denoise,u_hdr,u_roll,u_gamut,u_zoom;
 uniform vec3 u_shTint,u_hlTint;
 
 float luma(vec3 c){ return dot(c, vec3(0.2126,0.7152,0.0722)); }
@@ -214,15 +215,18 @@ vec3 rolloff(vec3 x, float amt){
 }
 
 void main(){
-  vec3 base = texture2D(u_tex, v_uv).rgb;
+  /* recorte centrado: reproduce el encuadre de 28/35/48 mm como hace el iPhone
+     sobre su sensor de 48 MP, sin inventar pixeles */
+  vec2 uv = (v_uv - 0.5) / u_zoom + 0.5;
+  vec3 base = texture2D(u_tex, uv).rgb;
 
   /* ---- dos radios de desenfoque para separar detalle real de ruido ---- */
   vec2 t = u_texel;
-  vec3 b1 = (texture2D(u_tex, v_uv+vec2(t.x,0.0)).rgb + texture2D(u_tex, v_uv-vec2(t.x,0.0)).rgb +
-             texture2D(u_tex, v_uv+vec2(0.0,t.y)).rgb + texture2D(u_tex, v_uv-vec2(0.0,t.y)).rgb) * 0.25;
+  vec3 b1 = (texture2D(u_tex, uv+vec2(t.x,0.0)).rgb + texture2D(u_tex, uv-vec2(t.x,0.0)).rgb +
+             texture2D(u_tex, uv+vec2(0.0,t.y)).rgb + texture2D(u_tex, uv-vec2(0.0,t.y)).rgb) * 0.25;
   vec2 q = t * 2.5;
-  vec3 b2 = (texture2D(u_tex, v_uv+q).rgb + texture2D(u_tex, v_uv-q).rgb +
-             texture2D(u_tex, v_uv+vec2(q.x,-q.y)).rgb + texture2D(u_tex, v_uv-vec2(q.x,-q.y)).rgb) * 0.25;
+  vec3 b2 = (texture2D(u_tex, uv+q).rgb + texture2D(u_tex, uv-q).rgb +
+             texture2D(u_tex, uv+vec2(q.x,-q.y)).rgb + texture2D(u_tex, uv-vec2(q.x,-q.y)).rgb) * 0.25;
 
   float lb = luma(base);
   float d1 = lb - luma(b1);
@@ -246,7 +250,7 @@ void main(){
 
   float ll = 0.0;
   bool needLocal = (u_hdr > 0.003 || u_clarity > 0.003);
-  if(needLocal) ll = localLuma(v_uv) * exp2(u_exposure);
+  if(needLocal) ll = localLuma(uv) * exp2(u_exposure);
 
   if(u_hdr > 0.003){
     float lift = 1.0 + u_hdr * 0.65 * (1.0 - smoothstep(0.02, 0.45, ll));
@@ -310,15 +314,17 @@ const BASE = {exposure:0,contrast:0,highlights:0,shadows:0,whites:0,blacks:0,tem
 
 const PRESETS = [
  {n:"Original", v:{sharp:0.25}},
- {n:"iPhone Natural", v:{hdr:0.38,roll:0.35,gamut:0.20,exposure:0.04,contrast:0.07,
+ {n:"iPhone Natural", v:{hdr:0.38,roll:0.22,gamut:0.20,exposure:0.04,contrast:0.07,
     highlights:-0.12,shadows:0.06,whites:0.05,temp:0.02,vib:0.10,sharp:0.55,clarity:0.18,denoise:0.25}},
- {n:"iPhone Vivid", v:{hdr:0.44,roll:0.42,gamut:0.42,exposure:0.03,contrast:0.15,
+ {n:"iPhone Vivid", v:{hdr:0.44,roll:0.20,gamut:0.42,exposure:0.03,contrast:0.15,
     highlights:-0.16,shadows:0.04,blacks:-0.06,whites:0.06,temp:0.015,vib:0.20,sat:0.04,
     sharp:0.68,clarity:0.26,denoise:0.25}},
- {n:"iPhone Warm", v:{hdr:0.36,roll:0.35,gamut:0.26,exposure:0.02,contrast:0.10,
+ {n:"iPhone Warm", v:{hdr:0.36,roll:0.24,gamut:0.26,exposure:0.02,contrast:0.10,
     highlights:-0.14,shadows:0.05,temp:0.10,tint:0.03,vib:0.14,sharp:0.58,clarity:0.20,denoise:0.25,
     hlR:0.014,hlG:0.006,hlB:-0.012}},
- {n:"iPhone Dark", v:{hdr:0.30,roll:0.32,gamut:0.24,exposure:-0.40,contrast:0.20,
+ {n:"Story Clean", v:{exposure:0.05,contrast:0.10,highlights:-0.08,shadows:0.05,whites:0.09,blacks:-0.06,
+    temp:0.02,vib:0.16,hdr:0.30,roll:0.16,gamut:0.18,sharp:0.55,clarity:0.16,denoise:0.22}},
+ {n:"iPhone Dark", v:{hdr:0.30,roll:0.30,gamut:0.24,exposure:-0.40,contrast:0.20,
     highlights:-0.34,shadows:-0.18,blacks:-0.14,temp:-0.04,sat:-0.10,vib:0.16,
     fade:0.04,vignette:0.28,grain:0.04,sharp:0.62,clarity:0.22,denoise:0.35,
     shR:-0.028,shG:0.004,shB:0.020}},
@@ -344,6 +350,30 @@ const PRESETS = [
     hdr:0.25,roll:0.38,temp:-0.08,sat:-0.05,vib:0.22,fade:0.04,vignette:0.40,grain:0.075,
     sharp:0.50,clarity:0.14,denoise:0.60,
     shR:-0.030,shG:-0.006,shB:0.034}},
+ {g:"ESTILOS iPHONE 17"},
+ {n:"Vibrant", v:{hdr:0.35,roll:0.20,gamut:0.45,contrast:0.14,highlights:-0.14,whites:0.05,
+    vib:0.25,sharp:0.60,clarity:0.20,denoise:0.22}},
+ {n:"Luminous", v:{hdr:0.34,roll:0.20,gamut:0.22,exposure:0.15,contrast:0.04,highlights:-0.10,
+    shadows:0.15,temp:0.03,tint:-0.05,vib:0.14,fade:0.06,sharp:0.50,clarity:0.12,denoise:0.25,
+    shR:0.010,shG:-0.006,shB:0.006, hlR:0.020,hlG:-0.004,hlB:0.012}},
+ {n:"Dramatic", v:{hdr:0.22,roll:0.26,gamut:0.18,exposure:-0.15,contrast:0.34,highlights:-0.20,
+    shadows:-0.24,blacks:-0.26,sat:-0.05,vib:0.18,vignette:0.20,sharp:0.62,clarity:0.30,denoise:0.28,
+    shR:-0.016,shG:0.002,shB:0.016}},
+ {n:"Quiet", v:{hdr:0.26,roll:0.30,contrast:0.02,highlights:-0.15,shadows:0.08,temp:0.08,
+    sat:-0.28,vib:0.05,fade:0.10,sharp:0.48,clarity:0.10,denoise:0.30,
+    hlR:0.022,hlG:0.006,hlB:-0.026}},
+ {n:"Cozy", v:{hdr:0.28,roll:0.26,gamut:0.28,contrast:0.12,highlights:-0.16,shadows:-0.05,
+    temp:0.18,tint:0.02,vib:0.20,sharp:0.55,clarity:0.18,denoise:0.25,
+    shR:0.020,shG:0.000,shB:-0.020, hlR:0.045,hlG:0.008,hlB:-0.050}},
+ {n:"Ethereal", v:{hdr:0.30,roll:0.28,exposure:0.10,contrast:0.00,highlights:-0.18,shadows:0.12,
+    temp:-0.12,tint:-0.04,sat:-0.15,vib:0.08,fade:0.12,sharp:0.46,clarity:0.08,denoise:0.32,
+    shR:-0.012,shG:0.004,shB:0.022, hlR:-0.010,hlG:0.002,hlB:0.018}},
+ {n:"Bright", v:{hdr:0.42,roll:0.30,gamut:0.26,exposure:0.12,contrast:0.16,highlights:-0.22,
+    shadows:0.12,whites:0.04,vib:0.20,sharp:0.58,clarity:0.18,denoise:0.22}},
+ {n:"Muted B&W", v:{roll:0.30,contrast:0.05,highlights:-0.15,shadows:0.10,sat:-1,
+    fade:0.14,grain:0.05,sharp:0.50,clarity:0.12,denoise:0.30}},
+ {n:"Stark B&W", v:{contrast:0.42,highlights:-0.25,shadows:-0.20,blacks:-0.28,sat:-1,
+    grain:0.04,vignette:0.18,sharp:0.65,clarity:0.30,denoise:0.25}},
  {g:"CINE"},
  {n:"Teal Night", v:{exposure:-0.65,contrast:0.30,highlights:-0.35,shadows:-0.30,blacks:-0.22,
     temp:-0.10,tint:0.02,sat:-0.18,vib:0.20,fade:0.02,vignette:0.38,grain:0.05,
@@ -394,6 +424,9 @@ let facing = "environment";
 let stream=null, track=null, imgCap=null, photoCaps=null, photoBitmap=null, raf=null, maxTex=4096;
 let cameFrom = "cam";
 let timerSec = 0, counting = false, locked = false;
+/* equivalencias del iPhone 17 Pro Max sobre su sensor principal de 24 mm */
+const LENTES = [{z:1, mm:24}, {z:1.17, mm:28}, {z:1.46, mm:35}, {z:2, mm:48}];
+let lente = 0, renderZoom = 1;
 
 const $ = s => document.querySelector(s);
 const view=$("#view"), vid=$("#vid");
@@ -439,7 +472,7 @@ gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
 const U = {};
 ["u_texel","u_exposure","u_contrast","u_highlights","u_shadows","u_whites","u_blacks","u_temp","u_tint",
  "u_sat","u_vib","u_fade","u_vignette","u_grain","u_seed","u_tex",
- "u_sharp","u_clarity","u_denoise","u_hdr","u_roll","u_gamut","u_shTint","u_hlTint"]
+ "u_sharp","u_clarity","u_denoise","u_hdr","u_roll","u_gamut","u_shTint","u_hlTint","u_zoom"]
  .forEach(k => U[k] = gl.getUniformLocation(prog,k));
 
 function pushUniforms(w,h){
@@ -453,6 +486,7 @@ function pushUniforms(w,h){
   gl.uniform1f(U.u_grain,P.grain);
   gl.uniform1f(U.u_sharp,P.sharp); gl.uniform1f(U.u_clarity,P.clarity); gl.uniform1f(U.u_denoise,P.denoise);
   gl.uniform1f(U.u_hdr,P.hdr); gl.uniform1f(U.u_roll,P.roll); gl.uniform1f(U.u_gamut,P.gamut);
+  gl.uniform1f(U.u_zoom, renderZoom);
   gl.uniform1f(U.u_seed, Math.random()*50);
   gl.uniform3f(U.u_shTint,P.shR,P.shG,P.shB);
   gl.uniform3f(U.u_hlTint,P.hlR,P.hlG,P.hlB);
@@ -474,6 +508,7 @@ const PREVIEW_MAX = 1200;
 function loop(){
   raf = requestAnimationFrame(loop);
   if(mode!=="live" || !vid.videoWidth) return;
+  renderZoom = LENTES[lente].z;
   let w=vid.videoWidth, h=vid.videoHeight;
   const sc = Math.min(1, PREVIEW_MAX/Math.max(w,h));
   draw(vid, Math.round(w*sc), Math.round(h*sc));
@@ -638,10 +673,12 @@ async function capture(){
   if(!src){ src=vid; w=vid.videoWidth; h=vid.videoHeight; }
   if(!w){ toast("No pude capturar."); return; }
 
+  const z = LENTES[lente].z;
+  const sw = w/z, shh = h/z, sx = (w-sw)/2, sy = (h-shh)/2;
+  const sc = Math.min(1, maxTex/Math.max(sw,shh));
   const cv = document.createElement("canvas");
-  const sc = Math.min(1, maxTex/Math.max(w,h));
-  cv.width=Math.round(w*sc); cv.height=Math.round(h*sc);
-  cv.getContext("2d").drawImage(src,0,0,cv.width,cv.height);
+  cv.width=Math.round(sw*sc); cv.height=Math.round(shh*sc);
+  cv.getContext("2d").drawImage(src, sx, sy, sw, shh, 0, 0, cv.width, cv.height);
   if(src.close) src.close();
 
   photoBitmap = cv; cameFrom = "cam";
@@ -666,7 +703,7 @@ function leavePhoto(){
     startCam();
   }
 }
-function render(){ if(photoBitmap) draw(photoBitmap, photoBitmap.width, photoBitmap.height); }
+function render(){ renderZoom = 1; if(photoBitmap) draw(photoBitmap, photoBitmap.width, photoBitmap.height); }
 
 /* ---------------- guardar / compartir ---------------- */
 let dl = null;
@@ -764,6 +801,12 @@ $("#shutter").onclick = shutterPressed;
 $("#bAct").onclick = ()=>{ if(mode==="photo") uiBack(); else save(); };
 $("#bShare").onclick = share;
 $("#bFlip").onclick = ()=>{ facing = facing==="environment" ? "user" : "environment"; startCam(); };
+$("#bLente").onclick = ()=>{
+  lente = (lente+1) % LENTES.length;
+  $("#bLente").textContent = LENTES[lente].mm;
+  $("#bLente").classList.toggle("on", lente>0);
+  toast(`${LENTES[lente].mm} mm · recorte ${LENTES[lente].z.toFixed(2)}x del sensor`);
+};
 $("#bTimer").onclick = cycleTimer;
 $("#bLock").onclick = toggleLock;
 $("#bTune").onclick = ()=>{ if($("#sheet").classList.contains("open")) uiBack();

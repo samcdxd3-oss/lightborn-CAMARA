@@ -98,6 +98,26 @@
   #help b{color:#fff;}
   .hrow{display:flex;gap:8px;flex-wrap:wrap;margin-top:14px;}
   .hrow .big{padding:13px 20px;font-size:13.5px;}
+  #rec{position:fixed;top:calc(env(safe-area-inset-top) + 60px);left:50%;transform:translateX(-50%);
+    z-index:26;background:#000000b0;border:1px solid #ffffff20;border-radius:30px;padding:6px 14px;
+    display:flex;align-items:center;gap:8px;font-size:13px;font-variant-numeric:tabular-nums;}
+  #rec .dot{width:9px;height:9px;border-radius:50%;background:#ff3b30;animation:blink 1s infinite;}
+  @keyframes blink{0%,100%{opacity:1}50%{opacity:.25}}
+  body.recording #shutter{background:#ff3b30;border-color:#ff3b3055;}
+  #vbar{position:fixed;left:12px;right:12px;bottom:calc(env(safe-area-inset-bottom) + 14px);z-index:35;
+    background:#121212f2;border:1px solid var(--line);border-radius:16px;padding:12px;
+    display:flex;align-items:center;gap:8px;flex-wrap:wrap;}
+  #vinfo{font-size:12.5px;color:var(--dim);margin-right:auto;padding-left:4px;}
+  .vb{background:var(--acc);color:#111;border:0;border-radius:30px;padding:10px 16px;font-size:13px;font-weight:600;}
+  .vb.ghosty{background:transparent;color:var(--dim);border:1px solid var(--line);font-weight:400;}
+  #prog{position:fixed;inset:0;z-index:65;background:#000000e0;display:grid;place-items:center;padding:24px;}
+  #prog .pcard{width:100%;max-width:340px;background:var(--panel);border:1px solid var(--line);
+    border-radius:18px;padding:20px;text-align:center;}
+  #prog b{display:block;font-size:14px;margin-bottom:14px;}
+  .pbar{height:5px;background:#262626;border-radius:4px;overflow:hidden;margin-bottom:10px;}
+  .pbar i{display:block;height:100%;width:0;background:var(--acc);transition:width .2s linear;}
+  #ptime{font-size:12px;color:var(--dim);font-variant-numeric:tabular-nums;}
+  #pCancel{display:block;margin:16px auto 0;padding:10px 22px;font-size:13px;}
   .hide{display:none !important;}
 </style>
 </head>
@@ -106,10 +126,12 @@
 <div id="stage">
   <canvas id="view"></canvas>
   <video id="vid" playsinline muted autoplay></video>
+  <video id="svid" playsinline></video>
 </div>
 
 <div id="top">
   <button class="chipbtn live-only" id="bFlip" title="Cambiar cámara">⇄</button>
+  <button class="chipbtn live-only" id="bModo" title="Foto o vídeo">FOTO</button>
   <button class="chipbtn live-only" id="bLente" title="Distancia focal">24</button>
   <button class="chipbtn live-only" id="bTimer" title="Temporizador">⏱</button>
   <button class="chipbtn live-only" id="bLock" title="Bloquear enfoque">🔓</button>
@@ -168,11 +190,26 @@
   </div>
 </div>
 
+<div id="rec" class="hide"><span class="dot"></span><b id="recT">0:00</b></div>
+<div id="vbar" class="hide">
+  <span id="vinfo">Vídeo listo</span>
+  <button class="vb" id="vShare">Compartir</button>
+  <button class="vb" id="vSave">Guardar</button>
+  <button class="vb ghosty" id="vDrop">Descartar</button>
+</div>
+<div id="prog" class="hide">
+  <div class="pcard">
+    <b id="ptit">Aplicando el filtro…</b>
+    <div class="pbar"><i id="pfill"></i></div>
+    <span id="ptime">0:00 / 0:00</span>
+    <button class="ghost" id="pCancel">Cancelar</button>
+  </div>
+</div>
 <div id="ring"></div>
 <div id="count" class="hide"></div>
 <div id="flash"></div>
 <div id="toast"></div>
-<input type="file" id="file" accept="image/*" class="hide">
+<input type="file" id="file" accept="image/*,video/*" class="hide">
 <input type="file" id="fileCam" accept="image/*" capture="environment" class="hide">
 
 <script>
@@ -435,6 +472,7 @@ let timerSec = 0, counting = false, locked = false;
 /* equivalencias del iPhone 17 Pro Max sobre su sensor principal de 24 mm */
 const LENTES = [{z:1, mm:24}, {z:1.17, mm:28}, {z:1.46, mm:35}, {z:2, mm:48}];
 let lente = 0, renderZoom = 1;
+let audioStream = null;
 
 const $ = s => document.querySelector(s);
 const view=$("#view"), vid=$("#vid");
@@ -513,12 +551,21 @@ function draw(source, w, h){
 }
 
 const PREVIEW_MAX = 1200;
+let capMax = PREVIEW_MAX;       // sube a 1920 mientras se graba
 function loop(){
   raf = requestAnimationFrame(loop);
+  if(mode==="proc"){
+    if(srcVid.videoWidth){
+      renderZoom = 1;
+      const sc = Math.min(1, 1920/Math.max(srcVid.videoWidth, srcVid.videoHeight));
+      draw(srcVid, Math.round(srcVid.videoWidth*sc), Math.round(srcVid.videoHeight*sc));
+    }
+    return;
+  }
   if(mode!=="live" || !vid.videoWidth) return;
   renderZoom = LENTES[lente].z;
   let w=vid.videoWidth, h=vid.videoHeight;
-  const sc = Math.min(1, PREVIEW_MAX/Math.max(w,h));
+  const sc = Math.min(1, capMax/Math.max(w,h));
   draw(vid, Math.round(w*sc), Math.round(h*sc));
 }
 
@@ -582,7 +629,10 @@ async function startCam(){
   mode="live"; document.body.className="live"; cameFrom="cam";
   if(!raf) loop();
 }
-function stopCam(){ if(stream){ stream.getTracks().forEach(t=>t.stop()); stream=null; track=null; imgCap=null; } }
+function stopCam(){
+  if(stream){ stream.getTracks().forEach(t=>t.stop()); stream=null; track=null; imgCap=null; }
+  if(audioStream){ audioStream.getTracks().forEach(t=>t.stop()); audioStream=null; }
+}
 
 /* ---------------- temporizador ---------------- */
 function cycleTimer(){
@@ -595,6 +645,11 @@ const wait = ms => new Promise(r=>setTimeout(r,ms));
 
 async function shutterPressed(){
   if(mode==="photo"){ save(); return; }
+  if(videoMode){
+    if(mediaRec) stopRec();
+    else { $("#vbar").classList.add("hide"); startRec(); }
+    return;
+  }
   if(counting){ counting=false; $("#count").classList.add("hide"); return; }
   if(timerSec>0){
     counting = true;
@@ -746,6 +801,183 @@ async function save(){
   toast("Guardada en Descargas ✓");
 }
 
+
+/* ---------------- vídeo ---------------- */
+let videoMode=false, mediaRec=null, chunks=[], recStart=0, recTick=null,
+    lastVideo=null, lastExt="mp4";
+
+function pickMime(){
+  if(!window.MediaRecorder) return "";
+  const c = ["video/mp4;codecs=avc1.42E01E,mp4a.40.2","video/mp4",
+             "video/webm;codecs=vp9,opus","video/webm;codecs=vp8,opus","video/webm"];
+  for(const t of c) if(MediaRecorder.isTypeSupported(t)) return t;
+  return "";
+}
+
+function toggleModo(){
+  if(mediaRec) return;
+  videoMode = !videoMode;
+  $("#bModo").textContent = videoMode ? "VÍDEO" : "FOTO";
+  $("#bModo").classList.toggle("on", videoMode);
+  $("#lAct").textContent = videoMode ? "—" : "GUARDAR";
+  toast(videoMode ? "Modo vídeo: el filtro se graba aplicado" : "Modo foto");
+}
+
+async function startRec(){
+  const mime = pickMime();
+  if(!mime){ toast("Tu navegador no permite grabar vídeo."); return; }
+  if(!view.captureStream){ toast("Este navegador no deja grabar el lienzo."); return; }
+
+  capMax = 1920;                       // fija la resolucion antes de abrir el stream
+  await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
+
+  let cs;
+  try{ cs = view.captureStream(30); }catch(e){ toast("No pude iniciar la grabación."); capMax=PREVIEW_MAX; return; }
+  try{
+    if(!audioStream) audioStream = await navigator.mediaDevices.getUserMedia({audio:true});
+    audioStream.getAudioTracks().forEach(t=>cs.addTrack(t));
+  }catch(e){ toast("Grabando sin audio."); }
+
+  chunks = [];
+  lastExt = mime.indexOf("mp4")>=0 ? "mp4" : "webm";
+  try{
+    mediaRec = new MediaRecorder(cs, {mimeType:mime, videoBitsPerSecond:14000000});
+  }catch(e){
+    try{ mediaRec = new MediaRecorder(cs, {mimeType:mime}); }
+    catch(e2){ toast("No pude iniciar la grabación."); capMax=PREVIEW_MAX; return; }
+  }
+  mediaRec.ondataavailable = e => { if(e.data && e.data.size) chunks.push(e.data); };
+  mediaRec.onstop = finishRec;
+  mediaRec.start(300);
+
+  recStart = Date.now();
+  document.body.classList.add("recording");
+  $("#rec").classList.remove("hide");
+  recTick = setInterval(()=>{
+    const t = Math.floor((Date.now()-recStart)/1000);
+    $("#recT").textContent = `${Math.floor(t/60)}:${String(t%60).padStart(2,"0")}`;
+  }, 250);
+}
+
+function stopRec(){
+  if(!mediaRec) return;
+  try{ mediaRec.stop(); }catch(e){}
+  clearInterval(recTick);
+  document.body.classList.remove("recording");
+  $("#rec").classList.add("hide");
+}
+
+function finishRec(){
+  const type = mediaRec && mediaRec.mimeType ? mediaRec.mimeType : "video/"+lastExt;
+  mediaRec = null; capMax = PREVIEW_MAX;
+  if(!chunks.length){ toast("La grabación salió vacía."); return; }
+  lastVideo = new Blob(chunks, {type});
+  chunks = [];
+  const mb = (lastVideo.size/1048576).toFixed(1);
+  const secs = Math.round((Date.now()-recStart)/1000);
+  $("#vinfo").textContent = `${secs}s · ${mb} MB · ${lastExt.toUpperCase()}`;
+  $("#vbar").classList.remove("hide");
+}
+
+async function shareVideo(){
+  if(!lastVideo) return;
+  const f = new File([lastVideo], `darktone_${Date.now()}.${lastExt}`, {type:lastVideo.type});
+  if(navigator.canShare && navigator.canShare({files:[f]})){
+    try{ await navigator.share({files:[f]}); }
+    catch(err){ if(err && err.name!=="AbortError") toast("No se pudo compartir."); }
+  }else toast("Tu navegador no permite compartir.<br>Usa Guardar.");
+}
+
+async function saveVideo(){
+  if(!lastVideo) return;
+  const name = `darktone_${Date.now()}.${lastExt}`;
+  if(dl){
+    try{ await dl.save({filename:name, data:lastVideo}); toast("Guardado \u2713"); return; }
+    catch(err){ if(err && err.code==="declined") return; }
+  }
+  const url = URL.createObjectURL(lastVideo);
+  const a = document.createElement("a");
+  a.href=url; a.download=name; a.click();
+  setTimeout(()=>URL.revokeObjectURL(url), 8000);
+  toast("Guardado en Descargas \u2713");
+}
+
+
+/* ---------------- aplicar el filtro a un vídeo de la galería ---------------- */
+const srcVid = $("#svid");
+let procRec=null, procChunks=[], procCancel=false, audioCtx=null, audioSrcNode=null;
+
+const mmss = t => `${Math.floor(t/60)}:${String(Math.floor(t%60)).padStart(2,"0")}`;
+
+async function procesarVideo(f){
+  const mime = pickMime();
+  if(!mime){ toast("Tu navegador no permite grabar vídeo."); return; }
+  if(!view.captureStream){ toast("Este navegador no deja grabar el lienzo."); return; }
+
+  stopCam();
+  $("#intro").classList.add("hide"); $("#vbar").classList.add("hide");
+  srcVid.src = URL.createObjectURL(f);
+  srcVid.currentTime = 0;
+  try{
+    await new Promise((res,rej)=>{
+      srcVid.onloadedmetadata = res;
+      srcVid.onerror = () => rej(new Error("formato"));
+      setTimeout(()=>rej(new Error("timeout")), 15000);
+    });
+  }catch(e){ toast("No pude abrir ese vídeo."); return; }
+
+  mode = "proc"; document.body.className = "photo";
+  procCancel = false;
+  $("#res").textContent = `${srcVid.videoWidth}×${srcVid.videoHeight}`;
+  if(!raf) loop();
+  await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
+
+  const cs = view.captureStream(30);
+  /* audio original, enrutado a la grabación y NO a los altavoces */
+  try{
+    audioCtx = audioCtx || new (window.AudioContext||window.webkitAudioContext)();
+    if(audioCtx.state === "suspended") await audioCtx.resume();
+    if(!audioSrcNode) audioSrcNode = audioCtx.createMediaElementSource(srcVid);
+    const dest = audioCtx.createMediaStreamDestination();
+    audioSrcNode.connect(dest);
+    dest.stream.getAudioTracks().forEach(t=>cs.addTrack(t));
+  }catch(e){ toast("El vídeo saldrá sin audio."); }
+
+  procChunks = [];
+  lastExt = mime.indexOf("mp4")>=0 ? "mp4" : "webm";
+  try{ procRec = new MediaRecorder(cs, {mimeType:mime, videoBitsPerSecond:14000000}); }
+  catch(e){ procRec = new MediaRecorder(cs, {mimeType:mime}); }
+  procRec.ondataavailable = e => { if(e.data && e.data.size) procChunks.push(e.data); };
+  procRec.onstop = () => finProceso(mime);
+
+  $("#prog").classList.remove("hide");
+  $("#pfill").style.width = "0%";
+  $("#ptime").textContent = `0:00 / ${mmss(srcVid.duration||0)}`;
+
+  procRec.start(300);
+  srcVid.play().catch(()=>{});
+  srcVid.ontimeupdate = () => {
+    const d = srcVid.duration || 1;
+    $("#pfill").style.width = Math.min(100, srcVid.currentTime/d*100) + "%";
+    $("#ptime").textContent = `${mmss(srcVid.currentTime)} / ${mmss(d)}`;
+  };
+  srcVid.onended = () => { try{ procRec && procRec.stop(); }catch(e){} };
+}
+
+function finProceso(mime){
+  procRec = null;
+  srcVid.ontimeupdate = null; srcVid.onended = null;
+  $("#prog").classList.add("hide");
+  mode = "live"; document.body.className = "live";
+  if(procCancel || !procChunks.length){ procChunks=[]; startCam(); return; }
+  lastVideo = new Blob(procChunks, {type:mime});
+  procChunks = [];
+  const mb = (lastVideo.size/1048576).toFixed(1);
+  $("#vinfo").textContent = `${mmss(srcVid.duration||0)} · ${mb} MB · ${lastExt.toUpperCase()}`;
+  $("#vbar").classList.remove("hide");
+  startCam();
+}
+
 /* ---------------- UI ---------------- */
 function buildPresets(){
   const box=$("#presets"); box.innerHTML="";
@@ -791,6 +1023,7 @@ function flash(){ const f=$("#flash"); f.classList.add("on"); setTimeout(()=>f.c
 
 async function loadFile(f){
   if(!f) return;
+  if(f.type && f.type.indexOf("video/")===0){ procesarVideo(f); return; }
   try{
     const bmp = await createImageBitmap(f, {imageOrientation:"from-image"});
     const sc = Math.min(1, maxTex/Math.max(bmp.width,bmp.height));
@@ -809,6 +1042,11 @@ $("#shutter").onclick = shutterPressed;
 $("#bAct").onclick = ()=>{ if(mode==="photo") uiBack(); else save(); };
 $("#bShare").onclick = share;
 $("#bFlip").onclick = ()=>{ facing = facing==="environment" ? "user" : "environment"; startCam(); };
+$("#bModo").onclick = toggleModo;
+$("#pCancel").onclick = ()=>{ procCancel = true; try{ srcVid.pause(); procRec && procRec.stop(); }catch(e){} };
+$("#vShare").onclick = shareVideo;
+$("#vSave").onclick = saveVideo;
+$("#vDrop").onclick = ()=>{ lastVideo=null; $("#vbar").classList.add("hide"); };
 $("#bLente").onclick = ()=>{
   lente = (lente+1) % LENTES.length;
   $("#bLente").textContent = LENTES[lente].mm;
@@ -851,7 +1089,7 @@ window.addEventListener("appinstalled", ()=> $("#bInstall").classList.add("hide"
 
 buildPresets(); buildSliders();
 document.addEventListener("visibilitychange", ()=>{
-  if(document.hidden){ counting=false; $("#count").classList.add("hide"); stopCam(); }
+  if(document.hidden){ counting=false; $("#count").classList.add("hide"); stopRec(); stopCam(); }
   else if(mode==="live" && $("#intro").classList.contains("hide")){ startCam(); }
 });
 </script>

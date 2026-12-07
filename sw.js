@@ -1,4 +1,4 @@
-const CACHE = "darktone-v16";
+const CACHE = "darktone-v17";
 const ASSETS = ["./", "./index.html", "./manifest.webmanifest",
                 "./icon-192.png", "./icon-512.png", "./icon-maskable.png"];
 

@@ -196,7 +196,7 @@
   <button class="big" id="bStart">Abrir cámara</button>
   <button class="ghost" id="bNative">Foto con la cámara del sistema (máx. calidad)</button>
   <button class="ghost" id="bNativeV2">Vídeo con la cámara del sistema (estabilizado)</button>
-  <button class="ghost" id="bStart2">Editar una foto de la galería</button>
+  <button class="ghost" id="bStart2">Fotos de la galería (marca varias)</button>
 </div>
 
 <div id="help" class="hide">
@@ -757,7 +757,9 @@ function closeTop(){
   if($("#sheet").classList.contains("open")){ $("#sheet").classList.remove("open"); return true; }
   if(!$("#help").classList.contains("hide")){ $("#help").classList.add("hide"); return true; }
   if(mode==="photo"){
-    if(cola.length > 1){ mostrarGal(); return true; }   // volver a la rejilla, no al inicio
+    /* si la foto vino de la galería, atrás vuelve SIEMPRE a la rejilla,
+       aunque solo hubiera una: desde ahí se pueden añadir más */
+    if(cameFrom === "file" && cola.length >= 1){ mostrarGal(); return true; }
     leavePhoto(); return true;
   }
   if(mode==="gal"){ cerrarGal(); return true; }
@@ -946,7 +948,7 @@ function enterPhoto(){
   render();
 }
 function leavePhoto(){
-  photoBitmap=null; mode="live"; cola=[]; pintaNav();
+  photoBitmap=null; mode="live";
   $("#lAct").textContent="GUARDAR"; $("#bAct").textContent="⤓";
   if(cameFrom === "file"){
     document.body.className="live";
@@ -1267,8 +1269,9 @@ function buildPro(){
 /* el selector es de Android y una web no puede devolverlo a donde estaba.
    La vuelta es elegir varias de una vez y moverse entre ellas aquí. */
 function pintaNav(){
-  const varias = cola.length > 1;
-  ["#bGal","#bPrev","#bCnt","#bNext"].forEach(id => $(id).classList.toggle("hide", !varias));
+  const hay = cola.length >= 1, varias = cola.length > 1;
+  $("#bGal").classList.toggle("hide", !hay);
+  ["#bPrev","#bCnt","#bNext"].forEach(id => $(id).classList.toggle("hide", !varias));
   if(varias) $("#bCnt").textContent = `${colaIdx+1}/${cola.length}`;
 }
 function irA(i){
@@ -1422,8 +1425,9 @@ $("#file").onchange = e=>{
   colaIdx = cola.length - nuevos.length;
   pintaNav(); buildGal();
   e.target.value="";
-  if(cola.length === 1){ loadFile(cola[0]); }
-  else { navPush(); mostrarGal(); }
+  navPush();                       // entrada de historial de la rejilla
+  if(nuevos.length === 1 && cola.length === 1){ loadFile(cola[0]); }
+  else { mostrarGal(); }
 };
 $("#gMore").onclick = ()=> $("#file").click();
 $("#gClose").onclick = uiBack;

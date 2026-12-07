@@ -125,6 +125,18 @@
   .cam{flex:0 0 auto;background:#ffffff10;border:1px solid #ffffff17;color:#ddd;font-size:11.5px;
     padding:7px 12px;border-radius:30px;white-space:nowrap;}
   .cam.on{background:var(--acc);color:#111;border-color:var(--acc);font-weight:600;}
+  #gal{position:fixed;inset:0;z-index:38;background:#070707;display:flex;flex-direction:column;}
+  .ghead{display:flex;align-items:center;gap:8px;padding:calc(env(safe-area-inset-top) + 12px) 14px 10px;
+    border-bottom:1px solid var(--line);}
+  .ghead b{font-size:14px;margin-right:auto;}
+  .ghead .ghost{padding:8px 14px;font-size:12.5px;}
+  #galGrid{flex:1;overflow-y:auto;display:grid;grid-template-columns:repeat(3,1fr);gap:3px;padding:3px;
+    -webkit-overflow-scrolling:touch;}
+  .th{position:relative;aspect-ratio:1/1;background:#151515;overflow:hidden;}
+  .th img, .th video{width:100%;height:100%;object-fit:cover;display:block;}
+  .th.sel{outline:3px solid var(--acc);outline-offset:-3px;}
+  .th .vtag{position:absolute;right:4px;bottom:4px;background:#000000b0;color:#fff;font-size:9px;
+    padding:2px 5px;border-radius:4px;}
   .hide{display:none !important;}
 </style>
 </head>
@@ -142,6 +154,10 @@
   <button class="chipbtn live-only" id="bLente" title="Distancia focal">24</button>
   <button class="chipbtn live-only" id="bTimer" title="Temporizador">⏱</button>
   <button class="chipbtn live-only" id="bLock" title="Bloquear enfoque">🔓</button>
+  <button class="chipbtn photo-only hide" id="bGal" title="Ver la galería">▦</button>
+  <button class="chipbtn photo-only hide" id="bPrev" title="Anterior">‹</button>
+  <span class="chipbtn photo-only hide" id="bCnt" style="font-size:11px;font-variant-numeric:tabular-nums">1/1</span>
+  <button class="chipbtn photo-only hide" id="bNext" title="Siguiente">›</button>
   <button class="chipbtn photo-only" id="bShare" title="Compartir">↗</button>
   <button class="chipbtn" id="bNative2" title="Foto con la cámara del sistema">📷</button>
   <button class="chipbtn" id="bNativeV" title="Vídeo con la cámara del sistema">🎬</button>
@@ -215,11 +231,19 @@
     <button class="ghost" id="pCancel">Cancelar</button>
   </div>
 </div>
+<div id="gal" class="hide">
+  <div class="ghead">
+    <b id="ghcount">Galería</b>
+    <button class="ghost" id="gMore">Añadir más</button>
+    <button class="ghost" id="gClose">Cerrar</button>
+  </div>
+  <div id="galGrid"></div>
+</div>
 <div id="ring"></div>
 <div id="count" class="hide"></div>
 <div id="flash"></div>
 <div id="toast"></div>
-<input type="file" id="file" accept="image/*,video/*" class="hide">
+<input type="file" id="file" accept="image/*,video/*" multiple class="hide">
 <input type="file" id="fileCam" accept="image/*" capture="environment" class="hide">
 <input type="file" id="fileVid" accept="video/*" capture="environment" class="hide">
 
@@ -233,6 +257,7 @@ const FS = `
 precision highp float;
 varying vec2 v_uv;
 uniform sampler2D u_tex;
+uniform sampler2D u_blur;   /* la misma imagen, desenfoque gaussiano real */
 uniform vec2 u_texel;
 uniform float u_exposure,u_contrast,u_highlights,u_shadows,u_whites,u_blacks;
 uniform float u_temp,u_tint,u_sat,u_vib,u_fade,u_vignette,u_grain,u_seed;
@@ -242,20 +267,6 @@ uniform vec3 u_shTint,u_hlTint;
 
 float luma(vec3 c){ return dot(c, vec3(0.2126,0.7152,0.0722)); }
 float rnd(vec2 p){ return fract(sin(dot(p, vec2(12.9898,78.233)))*43758.5453); }
-
-/* luminancia local: aproxima el mapeo tonal por zonas del iPhone (Smart HDR) */
-float localLuma(vec2 uv){
-  const float R = 0.008;
-  float s = luma(texture2D(u_tex, uv).rgb) * 2.0;
-  float w = 2.0;
-  for(int i=0;i<8;i++){
-    float a = float(i) * 0.7853981634;
-    vec2 o = vec2(cos(a), sin(a)) * R;
-    s += luma(texture2D(u_tex, clamp(uv+o, 0.002, 0.998)).rgb);
-    w += 1.0;
-  }
-  return s / w;
-}
 
 vec3 rolloff(vec3 x, float amt){
   const float k = 0.88;
@@ -283,17 +294,8 @@ void main(){
   vec3 b2 = (texture2D(u_tex, uv+q).rgb + texture2D(u_tex, uv-q).rgb +
              texture2D(u_tex, uv+vec2(q.x,-q.y)).rgb + texture2D(u_tex, uv-vec2(q.x,-q.y)).rgb) * 0.25;
 
-  /* un unico muestreo ancho que comparten difusión, halación y desenfoque */
-  vec3 wide = vec3(0.0);
-  bool needWide = (u_bloom > 0.003 || u_mist > 0.003 || u_dof > 0.003);
-  if(needWide){
-    for(int i=0;i<8;i++){
-      float a = float(i) * 0.7853981634;
-      vec2 o = vec2(cos(a), sin(a)) * 0.022;
-      wide += texture2D(u_tex, clamp(uv + o, 0.002, 0.998)).rgb;
-    }
-    wide *= 0.125;
-  }
+  /* una sola lectura del desenfoque, compartida por HDR local, claridad y óptica */
+  vec3 wide = texture2D(u_blur, v_uv).rgb;
 
   float lb = luma(base);
   float d1 = lb - luma(b1);
@@ -313,6 +315,7 @@ void main(){
     float dd = distance(v_uv, vec2(0.5));
     c = mix(c, wide, clamp(u_dof * smoothstep(0.18, 0.78, dd), 0.0, 1.0));
   }
+  c = clamp(c, 0.0, 1.0);
 
   c *= exp2(u_exposure);
 
@@ -321,9 +324,7 @@ void main(){
   c.g *= 1.0 + u_tint*0.20;
   c = max(c, 0.0);
 
-  float ll = 0.0;
-  bool needLocal = (u_hdr > 0.003 || u_clarity > 0.003);
-  if(needLocal) ll = localLuma(uv) * exp2(u_exposure);
+  float ll = luma(wide) * exp2(u_exposure);
 
   if(u_hdr > 0.003){
     float lift = 1.0 + u_hdr * 0.65 * (1.0 - smoothstep(0.02, 0.45, ll));
@@ -352,7 +353,7 @@ void main(){
   c = rolloff(c, u_roll);
   c = c * (1.0 - u_fade) + u_fade * 0.17;
 
-  if(needWide){
+  {
     vec3 w = wide * exp2(u_exposure);
     float lw = clamp(luma(w), 0.0, 1.0);
     /* difusión tipo Pro-Mist: la luz se derrama de las zonas claras a las oscuras */
@@ -387,6 +388,31 @@ void main(){
   c += n * u_grain * (1.0 - clamp(luma(c),0.0,1.0)*0.55);
 
   gl_FragColor = vec4(clamp(c,0.0,1.0), 1.0);
+}`;
+
+
+/* gaussiano separable de 9 muestras: pesos simetricos con el centro dominante.
+   Un anillo de muestras sueltas no desenfoca: deja copias desplazadas de la imagen. */
+const FS_BLUR = `
+precision highp float;
+varying vec2 v_uv;
+uniform sampler2D u_src;
+uniform vec2 u_dir;
+uniform float u_zoom;
+uniform float u_crop;
+void main(){
+  vec2 b = mix(v_uv, (v_uv - 0.5)/u_zoom + 0.5, u_crop);
+  vec3 s = vec3(0.0);
+  s += texture2D(u_src, clamp(b - u_dir*4.0, 0.001, 0.999)).rgb * 0.028;
+  s += texture2D(u_src, clamp(b - u_dir*3.0, 0.001, 0.999)).rgb * 0.065;
+  s += texture2D(u_src, clamp(b - u_dir*2.0, 0.001, 0.999)).rgb * 0.121;
+  s += texture2D(u_src, clamp(b - u_dir      , 0.001, 0.999)).rgb * 0.175;
+  s += texture2D(u_src, b).rgb                                   * 0.222;
+  s += texture2D(u_src, clamp(b + u_dir      , 0.001, 0.999)).rgb * 0.175;
+  s += texture2D(u_src, clamp(b + u_dir*2.0, 0.001, 0.999)).rgb * 0.121;
+  s += texture2D(u_src, clamp(b + u_dir*3.0, 0.001, 0.999)).rgb * 0.065;
+  s += texture2D(u_src, clamp(b + u_dir*4.0, 0.001, 0.999)).rgb * 0.028;
+  gl_FragColor = vec4(s, 1.0);
 }`;
 
 /* ---------------- presets ---------------- */
@@ -536,6 +562,7 @@ const LENTES = [{z:1, mm:24}, {z:1.17, mm:28}, {z:1.46, mm:35}, {z:2, mm:48}];
 let lente = 0, renderZoom = 1;
 let audioStream = null;
 let camaras = [], camId = null;
+let cola = [], colaIdx = 0;   // lote elegido de la galería
 
 const $ = s => document.querySelector(s);
 const view=$("#view"), vid=$("#vid");
@@ -578,11 +605,74 @@ gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
 gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
 gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
 
+
+/* ---------------- cadena de desenfoque (dos pasadas, fuera de pantalla) ---------------- */
+const progBlur = gl.createProgram();
+gl.attachShader(progBlur, sh(gl.VERTEX_SHADER, VS));
+gl.attachShader(progBlur, sh(gl.FRAGMENT_SHADER, FS_BLUR));
+gl.linkProgram(progBlur);
+const BU = {};
+["u_src","u_dir","u_zoom","u_crop"].forEach(k => BU[k] = gl.getUniformLocation(progBlur, k));
+const bPos = gl.getAttribLocation(progBlur, "a_pos");
+
+const BLUR_MAX = 420;           // el desenfoque no necesita resolucion
+let fbo = [null,null], ftex = [null,null], fw = 0, fh = 0;
+
+function makeFBO(i, w, h){
+  if(!ftex[i]) ftex[i] = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, ftex[i]);
+  gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
+  if(!fbo[i]) fbo[i] = gl.createFramebuffer();
+  gl.bindFramebuffer(gl.FRAMEBUFFER, fbo[i]);
+  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, ftex[i], 0);
+}
+
+/* sigma del desenfoque, en fraccion del ancho de la imagen */
+const BLUR_SIGMA = 0.013;
+
+function buildBlur(w, h){
+  const sc = Math.min(1, BLUR_MAX/Math.max(w,h));
+  const bw = Math.max(16, Math.round(w*sc)), bh = Math.max(16, Math.round(h*sc));
+  if(bw!==fw || bh!==fh){ makeFBO(0, bw, bh); makeFBO(1, bw, bh); fw=bw; fh=bh; }
+
+  gl.useProgram(progBlur);
+  gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+  gl.enableVertexAttribArray(bPos);
+  gl.vertexAttribPointer(bPos, 2, gl.FLOAT, false, 0, 0);
+  gl.viewport(0, 0, bw, bh);
+  const step = BLUR_SIGMA/2;
+
+  // pasada 1: horizontal, leyendo la imagen original y aplicando el recorte de la lente
+  gl.bindFramebuffer(gl.FRAMEBUFFER, fbo[0]);
+  gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, tex);
+  gl.uniform1i(BU.u_src, 0);
+  gl.uniform2f(BU.u_dir, step, 0);
+  gl.uniform1f(BU.u_zoom, renderZoom);
+  gl.uniform1f(BU.u_crop, 1);
+  gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+
+  // pasada 2: vertical, sobre el resultado anterior
+  gl.bindFramebuffer(gl.FRAMEBUFFER, fbo[1]);
+  gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, ftex[0]);
+  gl.uniform1i(BU.u_src, 0);
+  gl.uniform2f(BU.u_dir, 0, step*(bw/bh));
+  gl.uniform1f(BU.u_crop, 0);
+  gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+}
+
 const U = {};
 ["u_texel","u_exposure","u_contrast","u_highlights","u_shadows","u_whites","u_blacks","u_temp","u_tint",
  "u_sat","u_vib","u_fade","u_vignette","u_grain","u_seed","u_tex",
  "u_sharp","u_clarity","u_denoise","u_hdr","u_roll","u_gamut","u_shTint","u_hlTint","u_zoom",
- "u_bloom","u_mist","u_ca","u_dof"]
+ "u_bloom","u_mist","u_ca","u_dof","u_blur"]
  .forEach(k => U[k] = gl.getUniformLocation(prog,k));
 
 function pushUniforms(w,h){
@@ -603,14 +693,24 @@ function pushUniforms(w,h){
   gl.uniform3f(U.u_shTint,P.shR,P.shG,P.shB);
   gl.uniform3f(U.u_hlTint,P.hlR,P.hlG,P.hlB);
   gl.uniform1i(U.u_tex,0);
+  gl.uniform1i(U.u_blur,1);
 }
 
 function draw(source, w, h){
   if(view.width!==w || view.height!==h){ view.width=w; view.height=h; }
-  gl.viewport(0,0,w,h);
   gl.activeTexture(gl.TEXTURE0);
   gl.bindTexture(gl.TEXTURE_2D, tex);
   try{ gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE, source); }catch(e){ return false; }
+
+  buildBlur(w,h);
+
+  gl.useProgram(prog);
+  gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+  gl.enableVertexAttribArray(aPos);
+  gl.vertexAttribPointer(aPos,2,gl.FLOAT,false,0,0);
+  gl.viewport(0,0,w,h);
+  gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, tex);
+  gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, ftex[1]);
   pushUniforms(w,h);
   gl.drawArrays(gl.TRIANGLE_STRIP,0,4);
   return true;
@@ -622,6 +722,7 @@ const REC_MAX = 1280;
 let recTrack = null, fpsN = 0, fpsT = 0;
 function loop(){
   raf = requestAnimationFrame(loop);
+  if(mode==="gal") return;
   if(mode==="proc"){
     if(srcVid.videoWidth && !srcVid.paused){
       renderZoom = 1;
@@ -655,7 +756,11 @@ function navPush(){ navDepth++; history.pushState({dt:navDepth}, ""); }
 function closeTop(){
   if($("#sheet").classList.contains("open")){ $("#sheet").classList.remove("open"); return true; }
   if(!$("#help").classList.contains("hide")){ $("#help").classList.add("hide"); return true; }
-  if(mode==="photo"){ leavePhoto(); return true; }
+  if(mode==="photo"){
+    if(cola.length > 1){ mostrarGal(); return true; }   // volver a la rejilla, no al inicio
+    leavePhoto(); return true;
+  }
+  if(mode==="gal"){ cerrarGal(); return true; }
   return false;
 }
 /* cierre desde un botón de la interfaz: consume la entrada del historial */
@@ -841,7 +946,7 @@ function enterPhoto(){
   render();
 }
 function leavePhoto(){
-  photoBitmap=null; mode="live";
+  photoBitmap=null; mode="live"; cola=[]; pintaNav();
   $("#lAct").textContent="GUARDAR"; $("#bAct").textContent="⤓";
   if(cameFrom === "file"){
     document.body.className="live";
@@ -1157,6 +1262,76 @@ function buildPro(){
   box.appendChild(nota);
 }
 
+
+/* ---------------- lote de la galería ---------------- */
+/* el selector es de Android y una web no puede devolverlo a donde estaba.
+   La vuelta es elegir varias de una vez y moverse entre ellas aquí. */
+function pintaNav(){
+  const varias = cola.length > 1;
+  ["#bGal","#bPrev","#bCnt","#bNext"].forEach(id => $(id).classList.toggle("hide", !varias));
+  if(varias) $("#bCnt").textContent = `${colaIdx+1}/${cola.length}`;
+}
+function irA(i){
+  if(!cola.length) return;
+  colaIdx = (i + cola.length) % cola.length;
+  pintaNav(); marcarGal();
+  loadFile(cola[colaIdx]);
+}
+
+
+/* ---------------- galería propia ----------------
+   El selector de Android es otra aplicación: no se puede dejar abierta ni
+   devolverla a donde estaba. Lo que sí se puede es traer las fotos una vez
+   y mostrarlas en una rejilla nuestra, que sí conserva su posición. */
+let galURLs = [], galScroll = 0;
+
+function buildGal(){
+  galURLs.forEach(u => URL.revokeObjectURL(u));
+  galURLs = [];
+  const g = $("#galGrid");
+  g.innerHTML = "";
+  cola.forEach((f,i)=>{
+    const u = URL.createObjectURL(f);
+    galURLs.push(u);
+    const d = document.createElement("div");
+    d.className = "th" + (i===colaIdx ? " sel" : "");
+    const esVideo = f.type && f.type.indexOf("video/")===0;
+    if(esVideo){
+      d.innerHTML = `<video src="${u}" muted playsinline preload="metadata"
+                      ></video><span class="vtag">VÍDEO</span>`;
+    }else{
+      d.innerHTML = `<img src="${u}" loading="lazy" alt="">`;
+    }
+    d.onclick = ()=>{ galScroll = g.scrollTop; ocultarGal(); irA(i); };
+    g.appendChild(d);
+  });
+  $("#ghcount").textContent = `Galería · ${cola.length}`;
+  galScroll = 0;
+}
+
+function marcarGal(){
+  const hijos = $("#galGrid").children;
+  for(let i=0;i<hijos.length;i++) hijos[i].classList.toggle("sel", i===colaIdx);
+}
+
+function mostrarGal(){
+  mode = "gal"; document.body.className = "photo";
+  $("#gal").classList.remove("hide");
+  marcarGal();
+  requestAnimationFrame(()=>{ $("#galGrid").scrollTop = galScroll; });
+}
+function ocultarGal(){
+  galScroll = $("#galGrid").scrollTop;
+  $("#gal").classList.add("hide");
+}
+function cerrarGal(){
+  ocultarGal();
+  galURLs.forEach(u => URL.revokeObjectURL(u));
+  galURLs = []; cola = []; colaIdx = 0; pintaNav();
+  $("#galGrid").innerHTML = "";
+  leavePhoto();
+}
+
 /* ---------------- UI ---------------- */
 function buildPresets(){
   const box=$("#presets"); box.innerHTML="";
@@ -1240,13 +1415,27 @@ $("#bClose").onclick = uiBack;
 $("#bReset").onclick = ()=>{ P=Object.assign({},BASE); syncSliders(); if(mode==="photo") render();
   document.querySelectorAll(".ps").forEach(x=>x.classList.remove("on")); };
 $("#bPick").onclick = ()=> $("#file").click();
-$("#file").onchange = e=>{ loadFile(e.target.files[0]); e.target.value=""; };
-$("#fileCam").onchange = e=>{ loadFile(e.target.files[0]); e.target.value=""; };
+$("#file").onchange = e=>{
+  const nuevos = Array.from(e.target.files || []);
+  if(!nuevos.length){ e.target.value=""; return; }
+  cola = cola.concat(nuevos);
+  colaIdx = cola.length - nuevos.length;
+  pintaNav(); buildGal();
+  e.target.value="";
+  if(cola.length === 1){ loadFile(cola[0]); }
+  else { navPush(); mostrarGal(); }
+};
+$("#gMore").onclick = ()=> $("#file").click();
+$("#gClose").onclick = uiBack;
+$("#bGal").onclick = ()=>{ navPush(); mostrarGal(); };
+$("#bPrev").onclick = ()=> irA(colaIdx-1);
+$("#bNext").onclick = ()=> irA(colaIdx+1);
+$("#fileCam").onchange = e=>{ cola=[]; pintaNav(); loadFile(e.target.files[0]); e.target.value=""; };
 $("#bNative").onclick = ()=> $("#fileCam").click();
 $("#bNative2").onclick = ()=> $("#fileCam").click();
 $("#bNativeV").onclick = ()=> $("#fileVid").click();
 $("#bNativeV2").onclick = ()=> $("#fileVid").click();
-$("#fileVid").onchange = e=>{ loadFile(e.target.files[0]); e.target.value=""; };
+$("#fileVid").onchange = e=>{ cola=[]; pintaNav(); loadFile(e.target.files[0]); e.target.value=""; };
 $("#hNative").onclick = ()=> $("#fileCam").click();
 $("#hClose").onclick = uiBack;
 $("#bStart").onclick = ()=>{ $("#intro").classList.add("hide"); startCam(); };
